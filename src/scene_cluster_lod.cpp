@@ -57,6 +57,8 @@ void Scene::applyMaterialStateBits(uint32_t& stateBits, uint32_t clusterBits, bo
       stateBits |= shaderio::CLUSTER_STATE_ALPHAMASKED_MIXED;
     if((stateBits & shaderio::CLUSTER_STATE_TWOSIDED) != (clusterBits & shaderio::CLUSTER_STATE_TWOSIDED))
       stateBits |= shaderio::CLUSTER_STATE_TWOSIDED_MIXED;
+    if((stateBits & shaderio::CLUSTER_STATE_ALPHABLENDED) != (clusterBits & shaderio::CLUSTER_STATE_ALPHABLENDED))
+      stateBits |= shaderio::CLUSTER_STATE_ALPHABLENDED_MIXED;
   }
 
   stateBits |= clusterBits;
@@ -72,12 +74,16 @@ void Scene::applyMaterialStateBits(uint32_t& stateBits, const GeometryStorage& g
       stateBits |= shaderio::CLUSTER_STATE_ALPHAMASKED_MIXED;
     if(material.twoSided != ((stateBits & shaderio::CLUSTER_STATE_TWOSIDED) != 0))
       stateBits |= shaderio::CLUSTER_STATE_TWOSIDED_MIXED;
+    if(material.alphaBlended != ((stateBits & shaderio::CLUSTER_STATE_ALPHABLENDED) != 0))
+      stateBits |= shaderio::CLUSTER_STATE_ALPHABLENDED_MIXED;
   }
 
   if(material.alphaMasked)
     stateBits |= shaderio::CLUSTER_STATE_ALPHAMASKED;
   if(material.twoSided)
     stateBits |= shaderio::CLUSTER_STATE_TWOSIDED;
+  if(material.alphaBlended)
+    stateBits |= shaderio::CLUSTER_STATE_ALPHABLENDED;
 }
 
 void Scene::applyMaterialTriangleBits(uint8_t& triangleBits, const GeometryStorage& geometry, uint32_t localMaterialID)

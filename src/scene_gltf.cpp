@@ -291,7 +291,8 @@ static void buildMeshMaterialSetGLTF(const cgltf_data*                   gltf,
   for(uint32_t materialIndex : out.localSlots)
   {
     const Scene::Material& material = materials[materialIndex];
-    hash = hashByteFNV(hash, uint8_t((material.alphaMasked ? 1 : 0) | (material.twoSided ? 2 : 0)));
+    hash = hashByteFNV(hash, uint8_t((material.alphaMasked ? 1 : 0) | (material.twoSided ? 2 : 0)
+                                     | (material.alphaBlended ? 4 : 0)));
   }
 
   out.hash = hash;
@@ -473,9 +474,10 @@ Scene::Result Scene::loadGLTF(ProcessingInfo& processingInfo, const std::filesys
         m_materialNames[m] = std::move(std::string(gltfMaterial.name));
       }
 
-      material.alphaCutOff = gltfMaterial.alpha_cutoff;
-      material.alphaMasked = gltfMaterial.alpha_mode == cgltf_alpha_mode_mask;
-      material.twoSided    = gltfMaterial.double_sided;
+      material.alphaCutOff  = gltfMaterial.alpha_cutoff;
+      material.alphaMasked  = gltfMaterial.alpha_mode == cgltf_alpha_mode_mask;
+      material.alphaBlended = gltfMaterial.alpha_mode == cgltf_alpha_mode_blend;
+      material.twoSided     = gltfMaterial.double_sided;
 
       if(gltfMaterial.has_pbr_metallic_roughness)
       {
@@ -927,6 +929,7 @@ void Scene::addInstancesFromNodeGLTF(const std::vector<size_t>&   meshToGeometry
       addInstance = false;
 
     bool hasAlphaMasked        = false;
+    bool hasAlphaBlended       = false;
     bool hasTwoSided           = false;
     bool hasSupportedPrimitive = false;
 
@@ -959,6 +962,10 @@ void Scene::addInstancesFromNodeGLTF(const std::vector<size_t>&   meshToGeometry
           {
             hasAlphaMasked = true;
           }
+          if(sceneMaterial.alphaBlended)
+          {
+            hasAlphaBlended = true;
+          }
           if(material->double_sided)
           {
             hasTwoSided = true;
@@ -990,6 +997,10 @@ void Scene::addInstancesFromNodeGLTF(const std::vector<size_t>&   meshToGeometry
       if(hasAlphaMasked)
       {
         m_hasAlphaMask = true;
+      }
+      if(hasAlphaBlended)
+      {
+        m_hasAlphaBlend = true;
       }
 
       instance.geometryID = uint32_t(meshToGeometry[meshIndex]);

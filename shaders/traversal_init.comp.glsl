@@ -272,10 +272,14 @@ void main()
     #elif TARGETS_RASTERIZATION
       // lowest detail lod is guaranteed to have only one cluster.
       bool useAlpha = false;
+      bool useBlended = false;
       bool useSW = false;
 
     #if HAS_ALPHA_TEST
       useAlpha = (uint(instance.lowDetailClusterStateBits) & CLUSTER_STATE_ALPHAMASKED) != 0;
+    #endif
+    #if HAS_ALPHA_BLEND
+      useBlended = (uint(instance.lowDetailClusterStateBits) & CLUSTER_STATE_ALPHABLENDED) != 0;
     #endif
 
     #if USE_SW_RASTER
@@ -290,7 +294,7 @@ void main()
       }
     #endif
 
-      rasterBinning(geometry.lowDetailClusterID, instanceID, useAlpha, useSW, true);
+      rasterBinning(geometry.lowDetailClusterID, instanceID, useAlpha, useBlended, useSW, true);
 
       visibilityState |= INSTANCE_USES_LOWDETAIL_BIT;
     #endif

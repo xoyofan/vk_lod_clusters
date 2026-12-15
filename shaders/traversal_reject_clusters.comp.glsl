@@ -190,6 +190,7 @@ void main()
     bool rejected = (rejectMask[clusterIndex >> 5] & (1u << (clusterIndex & 31))) != 0;
 
     bool useAlpha         = false;
+    bool useBlended       = false;
     bool useSW            = false;
     bool renderClusterAny = false;
 
@@ -220,8 +221,29 @@ void main()
         }
       }
     #endif
+    #if HAS_ALPHA_BLEND
+      uint blendStatus = instances[instanceID].alphaBlendedStatus;
+      if (blendStatus == SHADERIO_ALPHABLEND_STATUS_ALL)
+      {
+        useBlended = true;
+      }
+      else if (blendStatus == SHADERIO_ALPHABLEND_STATUS_MIXED)
+      {
+        uint groupState      = group.stateBits;
+        bool blended         = (groupState & CLUSTER_STATE_ALPHABLENDED) != 0;
+        bool blendedMixed    = (groupState & CLUSTER_STATE_ALPHABLENDED_MIXED) != 0;
+        if (blended && !blendedMixed)
+        {
+          useBlended = true;
+        }
+        else if (blended && blendedMixed)
+        {
+          useBlended = (Group_getClusterState(groupRef, clusterIndex) & CLUSTER_STATE_ALPHABLENDED) != 0;
+        }
+      }
+    #endif
     }
 
-    rasterBinning(group.clusterResidentID + clusterIndex, instanceID, useAlpha, useSW, renderClusterAny);
+    rasterBinning(group.clusterResidentID + clusterIndex, instanceID, useAlpha, useBlended, useSW, renderClusterAny);
   }
 }

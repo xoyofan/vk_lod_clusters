@@ -250,6 +250,7 @@ void Renderer::initBasics(Resources& res, RenderScene& rscene)
   const size_t          numSets = scene.m_instanceMaterialSets.size();
   std::vector<uint32_t> setMaterialOffsets(numSets, 0);
   std::vector<uint8_t>  setOpaqueStatus(numSets, SHADERIO_OPAQUE_STATUS_OPAQUE);
+  std::vector<uint8_t>  setAlphaBlendedStatus(numSets, SHADERIO_ALPHABLEND_STATUS_NONE);
 
   uint32_t numMaterials = 0;
   m_renderMaterials.resize(std::max<size_t>(1, scene.m_instanceMaterialSetData.size()));
@@ -268,8 +269,9 @@ void Renderer::initBasics(Resources& res, RenderScene& rscene)
       if(!setUsed[s])
         continue;
 
-      const Scene::MaterialSetRange& setRange         = scene.m_instanceMaterialSets[s];
-      size_t                         alphaMaskedCount = 0;
+      const Scene::MaterialSetRange& setRange          = scene.m_instanceMaterialSets[s];
+      size_t                         alphaMaskedCount  = 0;
+      size_t                         alphaBlendedCount = 0;
 
       setMaterialOffsets[s] = numMaterials;
 
@@ -284,6 +286,10 @@ void Renderer::initBasics(Resources& res, RenderScene& rscene)
         {
           alphaMaskedCount++;
         }
+        if(sceneMaterial.alphaBlended)
+        {
+          alphaBlendedCount++;
+        }
       }
 
       numMaterials += setRange.count;
@@ -294,6 +300,13 @@ void Renderer::initBasics(Resources& res, RenderScene& rscene)
         setOpaqueStatus[s] = SHADERIO_OPAQUE_STATUS_ALPHAMASKED;
       else
         setOpaqueStatus[s] = SHADERIO_OPAQUE_STATUS_MIXED;
+
+      if(alphaBlendedCount == 0)
+        setAlphaBlendedStatus[s] = SHADERIO_ALPHABLEND_STATUS_NONE;
+      else if(alphaBlendedCount == setRange.count)
+        setAlphaBlendedStatus[s] = SHADERIO_ALPHABLEND_STATUS_ALL;
+      else
+        setAlphaBlendedStatus[s] = SHADERIO_ALPHABLEND_STATUS_MIXED;
     }
 
     // `shaderio::RenderInstance::materialID` is 16-bit
@@ -327,10 +340,11 @@ void Renderer::initBasics(Resources& res, RenderScene& rscene)
 
     if(geometry.localMaterialIDs.size() > 1)
     {
-      renderInstance.multiMaterial    = 1;
-      renderInstance.twoSided         = 0;
-      renderInstance.alphaMaskTexture = 0xFFFF;
-      renderInstance.opaqueStatus     = setOpaqueStatus[sceneInstance.materialSetID];
+      renderInstance.multiMaterial      = 1;
+      renderInstance.twoSided           = 0;
+      renderInstance.alphaMaskTexture   = 0xFFFF;
+      renderInstance.opaqueStatus       = setOpaqueStatus[sceneInstance.materialSetID];
+      renderInstance.alphaBlendedStatus = setAlphaBlendedStatus[sceneInstance.materialSetID];
     }
     else
     {
@@ -341,6 +355,8 @@ void Renderer::initBasics(Resources& res, RenderScene& rscene)
                                             0xFFFF;
       renderInstance.opaqueStatus =
           renderInstance.alphaMaskTexture == 0xFFFF ? SHADERIO_OPAQUE_STATUS_OPAQUE : SHADERIO_OPAQUE_STATUS_ALPHAMASKED;
+      renderInstance.alphaBlendedStatus =
+          material.alphaBlended ? SHADERIO_ALPHABLEND_STATUS_ALL : SHADERIO_ALPHABLEND_STATUS_NONE;
     }
 
     renderInstance.maxLodLevelRcp = geometry.lodLevelsCount > 1 ? 1.0f / float(geometry.lodLevelsCount - 1) : 0.0f;

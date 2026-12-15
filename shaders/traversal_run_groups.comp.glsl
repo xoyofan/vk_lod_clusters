@@ -318,10 +318,14 @@ void main()
 
 
     bool useAlpha = false;
+    bool useBlended = false;
     bool useSW = false;
 
   #if TARGETS_RASTERIZATION
     useAlpha = queryClusterUsesAlpha(instanceID, groupRef, group, clusterIndex);
+#if HAS_ALPHA_BLEND
+    useBlended = queryClusterUsesBlended(instanceID, groupRef, group, clusterIndex);
+#endif
   #endif
 
     // perform traversal & culling logic
@@ -382,7 +386,7 @@ void main()
     // atomics to get the storage offsets
 
   #if TARGETS_RASTERIZATION
-    rasterBinning(traversalInfo.packedNode, instanceID, useAlpha, useSW, renderClusterAny);
+    rasterBinning(traversalInfo.packedNode, instanceID, useAlpha, useBlended, useSW, renderClusterAny);
   #else
     // Ray tracing: single renderClusterInfos queue (no alpha / SW raster lists).
     bool renderCluster = renderClusterAny;

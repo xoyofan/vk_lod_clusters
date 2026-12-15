@@ -19,17 +19,25 @@ uint64_t packTraversalInfo(TraversalInfo info)
 }
 
 #if TARGETS_RASTERIZATION
-// Subgroup-packed enqueue into renderClusterInfos / alpha / SW lists (see traversal_run_groups).
-void rasterBinning(uint clusterID, uint instanceID, bool useAlpha, bool useSW, bool renderClusterAny)
+// Subgroup-packed enqueue into renderClusterInfos / alpha / blended / SW lists (see traversal_run_groups).
+// Blended clusters always go to the hardware-raster OIT list, never to SW raster.
+void rasterBinning(uint clusterID, uint instanceID, bool useAlpha, bool useBlended, bool useSW, bool renderClusterAny)
 {
   bool renderCluster = false;
   bool renderClusterSW = false;
   bool renderClusterAlpha = false;
   bool renderClusterAlphaSW = false;
+  bool renderClusterBlended = false;
 
-#if USE_SW_RASTER || HAS_ALPHA_TEST
+#if USE_SW_RASTER || HAS_ALPHA_TEST || HAS_ALPHA_BLEND
   if (renderClusterAny)
   {
+#if HAS_ALPHA_BLEND
+    if (useBlended && !useAlpha)
+    {
+      useSW = false;
+    }
+#endif
 #if USE_SW_RASTER
     if (useSW)
     {
@@ -47,6 +55,13 @@ void rasterBinning(uint clusterID, uint instanceID, bool useAlpha, bool useSW, b
     else
 #endif
     {
+#if HAS_ALPHA_BLEND
+      if (useBlended && !useAlpha)
+      {
+        renderClusterBlended = true;
+      }
+      else
+#endif
 #if HAS_ALPHA_TEST
       if (useAlpha)
       {
@@ -78,17 +93,25 @@ void rasterBinning(uint clusterID, uint instanceID, bool useAlpha, bool useSW, b
   uvec4 voteClustersAlpha = subgroupBallot(renderClusterAlpha);
   uint countClustersAlpha = subgroupBallotBitCount(voteClustersAlpha);
 #endif
+#if HAS_ALPHA_BLEND
+  uvec4 voteClustersBlended = subgroupBallot(renderClusterBlended);
+  uint countClustersBlended = subgroupBallotBitCount(voteClustersBlended);
+#endif
 
   uint offsetClusters = 0;
   uint offsetClustersSW = 0;
   uint offsetClustersAlpha = 0;
   uint offsetClustersAlphaSW = 0;
+  uint offsetClustersBlended = 0;
 
   if (subgroupElect())
   {
     offsetClusters = atomicAdd(buildRW.renderClusterCounter, countClusters);
 #if HAS_ALPHA_TEST
     offsetClustersAlpha = atomicAdd(buildRW.renderClusterCounterAlpha, countClustersAlpha);
+#endif
+#if HAS_ALPHA_BLEND
+    offsetClustersBlended = atomicAdd(buildRW.renderClusterCounterBlended, countClustersBlended);
 #endif
 #if USE_SW_RASTER
     offsetClustersSW = atomicAdd(buildRW.renderClusterCounterSW, countClustersSW);
@@ -108,6 +131,12 @@ void rasterBinning(uint clusterID, uint instanceID, bool useAlpha, bool useSW, b
   renderClusterAlpha = renderClusterAlpha && offsetClustersAlpha < build.maxRenderClusters;
 #endif
 
+#if HAS_ALPHA_BLEND
+  offsetClustersBlended = subgroupBroadcastFirst(offsetClustersBlended);
+  offsetClustersBlended += subgroupBallotExclusiveBitCount(voteClustersBlended);
+  renderClusterBlended = renderClusterBlended && offsetClustersBlended < build.maxRenderClusters;
+#endif
+
 #if USE_SW_RASTER
   offsetClustersSW = subgroupBroadcastFirst(offsetClustersSW);
   offsetClustersSW += subgroupBallotExclusiveBitCount(voteClustersSW);
@@ -123,6 +152,9 @@ void rasterBinning(uint clusterID, uint instanceID, bool useAlpha, bool useSW, b
 #if HAS_ALPHA_TEST
       || renderClusterAlpha
 #endif
+#if HAS_ALPHA_BLEND
+      || renderClusterBlended
+#endif
 #if USE_SW_RASTER
       || renderClusterSW
 #if HAS_ALPHA_TEST
@@ -134,7 +166,7 @@ void rasterBinning(uint clusterID, uint instanceID, bool useAlpha, bool useSW, b
     TraversalInfo info;
     info.instanceID = instanceID;
     info.packedNode = clusterID;
-#if USE_SW_RASTER || HAS_ALPHA_TEST
+#if USE_SW_RASTER || HAS_ALPHA_TEST || HAS_ALPHA_BLEND
     uint writeIndex;
     uint64_t writePointer;
 #if USE_SW_RASTER
@@ -156,6 +188,14 @@ void rasterBinning(uint clusterID, uint instanceID, bool useAlpha, bool useSW, b
     else
 #endif
     {
+#if HAS_ALPHA_BLEND
+      if (useBlended && !useAlpha)
+      {
+        writeIndex = offsetClustersBlended;
+        writePointer = uint64_t(build.renderClusterInfosBlended);
+      }
+      else
+#endif
 #if HAS_ALPHA_TEST
       if (useAlpha)
       {
@@ -637,6 +677,34 @@ bool queryClusterUsesAlpha(uint instanceID, Group_in groupRef, Group group, uint
     {
       // check cluster state bits if not all clusters are alphamasked
       return (Group_getClusterState(groupRef, clusterIndex) & CLUSTER_STATE_ALPHAMASKED) != 0;
+    }
+  }
+#endif
+  return false;
+}
+
+// Whether a cluster is alpha blended and must be rendered by the OIT pass.
+bool queryClusterUsesBlended(uint instanceID, Group_in groupRef, Group group, uint clusterIndex)
+{
+#if HAS_ALPHA_BLEND
+  uint status = instances[instanceID].alphaBlendedStatus;
+  if (status == SHADERIO_ALPHABLEND_STATUS_ALL)
+  {
+    return true;
+  }
+  if (status == SHADERIO_ALPHABLEND_STATUS_MIXED)
+  {
+    uint groupState       = group.stateBits;
+    bool blended          = (groupState & CLUSTER_STATE_ALPHABLENDED) != 0;
+    bool blendedMixed     = (groupState & CLUSTER_STATE_ALPHABLENDED_MIXED) != 0;
+
+    if (blended && !blendedMixed)
+    {
+      return true;
+    }
+    else if (blended && blendedMixed)
+    {
+      return (Group_getClusterState(groupRef, clusterIndex) & CLUSTER_STATE_ALPHABLENDED) != 0;
     }
   }
 #endif

@@ -294,6 +294,9 @@ public:
     nvvk::Image imgColor           = {};
     nvvk::Image imgColorLdr        = {};
     nvvk::Image imgColorResolved   = {};
+    // weighted blended OIT targets (rasterization alpha-blended geometry)
+    nvvk::Image imgOitAccum        = {};
+    nvvk::Image imgOitReveal       = {};
     nvvk::Image imgDepthStencil    = {};
     nvvk::Image imgRaytracingDepth = {};
     nvvk::Image imgRasterAtomic    = {};
@@ -476,6 +479,9 @@ public:
                          bool               hasSecondary = false,
                          VkAttachmentLoadOp loadOpColor  = VK_ATTACHMENT_LOAD_OP_CLEAR,
                          VkAttachmentLoadOp loadOpDepth  = VK_ATTACHMENT_LOAD_OP_CLEAR);
+  // starts the transparent OIT pass: accumulation/revealage attachments cleared,
+  // shared depth loaded for testing.
+  void cmdBeginOitRendering(VkCommandBuffer cmd);
 #if USE_DLSS
   void cmdBeginRenderingDlssSrColor(VkCommandBuffer    cmd,
                                     VkAttachmentLoadOp loadOpColor = VK_ATTACHMENT_LOAD_OP_CLEAR,

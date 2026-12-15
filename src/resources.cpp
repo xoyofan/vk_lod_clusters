@@ -420,6 +420,8 @@ bool Resources::initFramebuffer(const VkExtent2D& windowSize, int supersample, b
   {
     m_allocator.destroyImage(m_frameBuffer.imgColor);
     m_allocator.destroyImage(m_frameBuffer.imgColorLdr);
+    m_allocator.destroyImage(m_frameBuffer.imgOitAccum);
+    m_allocator.destroyImage(m_frameBuffer.imgOitReveal);
 
     // color
     VkImageCreateInfo cbImageInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -460,6 +462,17 @@ bool Resources::initFramebuffer(const VkExtent2D& windowSize, int supersample, b
     NVVK_CHECK(m_allocator.createImage(m_frameBuffer.imgColorLdr, cbImageInfo, cbImageViewInfo));
     NVVK_DBG_NAME(m_frameBuffer.imgColorLdr.image);
     NVVK_DBG_NAME(m_frameBuffer.imgColorLdr.descriptor.imageView);
+
+    // weighted blended OIT accumulation / revealage, same HDR format as the color target
+    cbImageInfo.format     = m_frameBuffer.colorFormat;
+    cbImageInfo.usage      = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+    cbImageViewInfo.format = m_frameBuffer.colorFormat;
+    NVVK_CHECK(m_allocator.createImage(m_frameBuffer.imgOitAccum, cbImageInfo, cbImageViewInfo));
+    NVVK_DBG_NAME(m_frameBuffer.imgOitAccum.image);
+    NVVK_DBG_NAME(m_frameBuffer.imgOitAccum.descriptor.imageView);
+    NVVK_CHECK(m_allocator.createImage(m_frameBuffer.imgOitReveal, cbImageInfo, cbImageViewInfo));
+    NVVK_DBG_NAME(m_frameBuffer.imgOitReveal.image);
+    NVVK_DBG_NAME(m_frameBuffer.imgOitReveal.descriptor.imageView);
 
     updateTonemapDescriptors();
   }
@@ -1036,6 +1049,8 @@ void Resources::deinitFramebuffer()
   m_allocator.destroyImage(m_frameBuffer.imgColor);
   m_allocator.destroyImage(m_frameBuffer.imgColorLdr);
   m_allocator.destroyImage(m_frameBuffer.imgColorResolved);
+  m_allocator.destroyImage(m_frameBuffer.imgOitAccum);
+  m_allocator.destroyImage(m_frameBuffer.imgOitReveal);
 
   deinitFramebufferRenderSizeDependent();
 
@@ -1145,6 +1160,8 @@ void Resources::initShadingPasses()
     bindings.addBinding(BINDINGS_TONEMAP_HBAO_UBO, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     bindings.addBinding(BINDINGS_TONEMAP_HBAO_DEPTH, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     bindings.addBinding(BINDINGS_TONEMAP_HBAO_RESULT, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    bindings.addBinding(BINDINGS_TONEMAP_OIT_ACCUM, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    bindings.addBinding(BINDINGS_TONEMAP_OIT_REVEAL, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     m_tonemap.dset.init(bindings, m_device);
 
     nvvk::createPipelineLayout(m_device, &m_tonemap.pipelineLayout, {m_tonemap.dset.getLayout()});
@@ -1355,10 +1372,14 @@ void Resources::updateTonemapDescriptors()
 {
   VkDescriptorImageInfo inInfo = {VK_NULL_HANDLE, m_frameBuffer.imgColor.descriptor.imageView, VK_IMAGE_LAYOUT_GENERAL};
   VkDescriptorImageInfo outInfo = {VK_NULL_HANDLE, m_frameBuffer.imgColorLdr.descriptor.imageView, VK_IMAGE_LAYOUT_GENERAL};
+  VkDescriptorImageInfo oitAccumInfo = {VK_NULL_HANDLE, m_frameBuffer.imgOitAccum.descriptor.imageView, VK_IMAGE_LAYOUT_GENERAL};
+  VkDescriptorImageInfo oitRevealInfo = {VK_NULL_HANDLE, m_frameBuffer.imgOitReveal.descriptor.imageView, VK_IMAGE_LAYOUT_GENERAL};
 
   nvvk::WriteSetContainer writeSets;
   writeSets.append(m_tonemap.dset.makeWrite(BINDINGS_TONEMAP_IN), inInfo);
   writeSets.append(m_tonemap.dset.makeWrite(BINDINGS_TONEMAP_OUT), outInfo);
+  writeSets.append(m_tonemap.dset.makeWrite(BINDINGS_TONEMAP_OIT_ACCUM), oitAccumInfo);
+  writeSets.append(m_tonemap.dset.makeWrite(BINDINGS_TONEMAP_OIT_REVEAL), oitRevealInfo);
   if(m_hbaoFrame.slot != ~0u)
   {
     writeSets.append(m_tonemap.dset.makeWrite(BINDINGS_TONEMAP_HBAO_UBO), m_hbaoPass.getUboInfo(m_hbaoFrame));
@@ -1380,6 +1401,10 @@ void Resources::cmdTonemap(VkCommandBuffer cmd, nvvk::ProfilerGpuTimer& profiler
 
   cmdImageTransition(cmd, m_frameBuffer.imgColor, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, true);
   cmdImageTransition(cmd, m_frameBuffer.imgColorLdr, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL);
+  // OIT targets were written as color attachments by the rasterizer; make that
+  // visible to the compute shader. When OIT never ran they are already GENERAL.
+  cmdImageTransition(cmd, m_frameBuffer.imgOitAccum, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, true);
+  cmdImageTransition(cmd, m_frameBuffer.imgOitReveal, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, true);
 
   vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_tonemap.pipelineLayout, 0, 1, m_tonemap.dset.getSetPtr(), 0, nullptr);
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_tonemap.pipelines[variant]);
@@ -1589,6 +1614,59 @@ void Resources::cmdBeginRendering(VkCommandBuffer cmd, bool hasSecondary, VkAtta
   vkCmdSetScissorWithCount(cmd, 1, &m_frameBuffer.scissor);
 }
 
+void Resources::cmdBeginOitRendering(VkCommandBuffer cmd)
+{
+  VkClearValue accumClear{.color = {0.0F, 0.0F, 0.0F, 0.0F}};
+  VkClearValue revealClear{.color = {1.0F, 1.0F, 1.0F, 1.0F}};
+  VkClearValue depthClear{.depthStencil = {0.0F, 0}};
+
+  cmdImageTransition(cmd, m_frameBuffer.imgOitAccum, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  cmdImageTransition(cmd, m_frameBuffer.imgOitReveal, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  cmdImageTransition(cmd, m_frameBuffer.imgDepthStencil, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT,
+                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+
+  VkRenderingAttachmentInfo colorAttachments[2] = {
+      {
+          .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+          .imageView   = m_frameBuffer.imgOitAccum.descriptor.imageView,
+          .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+          .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+          .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+          .clearValue  = accumClear,
+      },
+      {
+          .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+          .imageView   = m_frameBuffer.imgOitReveal.descriptor.imageView,
+          .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+          .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+          .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+          .clearValue  = revealClear,
+      },
+  };
+
+  VkRenderingAttachmentInfo depthStencilAttachment{
+      .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+      .imageView   = m_frameBuffer.imgDepthStencil.descriptor.imageView,
+      .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+      .loadOp      = VK_ATTACHMENT_LOAD_OP_LOAD,
+      .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+      .clearValue  = depthClear,
+  };
+
+  VkRenderingInfo renderingInfo{
+      .sType                = VK_STRUCTURE_TYPE_RENDERING_INFO,
+      .renderArea           = m_frameBuffer.scissor,
+      .layerCount           = 1,
+      .colorAttachmentCount = 2,
+      .pColorAttachments    = colorAttachments,
+      .pDepthAttachment     = &depthStencilAttachment,
+  };
+
+  vkCmdBeginRendering(cmd, &renderingInfo);
+  vkCmdSetViewportWithCount(cmd, 1, &m_frameBuffer.viewport);
+  vkCmdSetScissorWithCount(cmd, 1, &m_frameBuffer.scissor);
+}
+
 #if USE_DLSS
 void Resources::cmdBeginRenderingDlssSrColor(VkCommandBuffer cmd, VkAttachmentLoadOp loadOpColor, VkAttachmentLoadOp loadOpDepth)
 {
@@ -1792,6 +1870,8 @@ void Resources::updateFramebufferMemBytes()
   bytes += getImageMemBytes(m_allocator, m_frameBuffer.imgColor);
   bytes += getImageMemBytes(m_allocator, m_frameBuffer.imgColorLdr);
   bytes += getImageMemBytes(m_allocator, m_frameBuffer.imgColorResolved);
+  bytes += getImageMemBytes(m_allocator, m_frameBuffer.imgOitAccum);
+  bytes += getImageMemBytes(m_allocator, m_frameBuffer.imgOitReveal);
   bytes += getImageMemBytes(m_allocator, m_frameBuffer.imgDepthStencil);
   bytes += getImageMemBytes(m_allocator, m_frameBuffer.imgRaytracingDepth);
   bytes += getImageMemBytes(m_allocator, m_frameBuffer.imgVisibilityBuffer);

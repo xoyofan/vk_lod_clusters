@@ -31,6 +31,9 @@ private:
     Shader graphicsMeshAlpha;
     Shader graphicsFragmentAlpha;
 
+    Shader graphicsMeshBlended;
+    Shader graphicsFragmentBlended;
+
     Shader computeTraversalPresort;
     Shader computeTraversalInit;
     Shader computeTraversalRun;
@@ -48,6 +51,7 @@ private:
   {
     VkPipeline graphicsMesh                   = nullptr;
     VkPipeline graphicsMeshAlpha              = nullptr;
+    VkPipeline graphicsMeshBlended            = nullptr;
     VkPipeline graphicsBboxes                 = nullptr;
     VkPipeline computeTraversalPresort        = nullptr;
     VkPipeline computeTraversalInit           = nullptr;
@@ -78,6 +82,8 @@ private:
   bool m_useRejectLists = false;
   // the merge resets what it reads, a new image needs one clear
   bool m_rasterAtomicCleared = false;
+  // alpha-blended geometry is drawn by the weighted blended OIT pass
+  bool m_useOit = false;
 };
 
 bool RendererRasterClustersLod::initShaders(Resources& res, RenderScene& rscene)
@@ -140,6 +146,7 @@ bool RendererRasterClustersLod::initShaders(Resources& res, RenderScene& rscene)
                              m_config.usePersistentTraversal && m_config.useVulkanMemoryModel ? "1" : "0");
   options.AddMacroDefinition("TRAVERSAL_ATOMIC_LOAD_STORE", m_config.useAtomicLoadStore ? "1" : "0");
   options.AddMacroDefinition("HAS_TEXTURED_MATERIALS", rscene.scene->m_hasTexturedMaterials ? "1" : "0");
+  options.AddMacroDefinition("HAS_ALPHA_BLEND", m_useOit ? "1" : "0");
   options.AddMacroDefinition("USE_HIT_STREAMING", "0");
   options.AddMacroDefinition("USE_HIT_STREAMING_LOD", "0");
 
@@ -154,6 +161,14 @@ bool RendererRasterClustersLod::initShaders(Resources& res, RenderScene& rscene)
 
   res.compileShader(m_shaders.graphicsMeshAlpha, VK_SHADER_STAGE_MESH_BIT_NV, meshShaderFile, &options, "alpha");
   res.compileShader(m_shaders.graphicsFragmentAlpha, VK_SHADER_STAGE_FRAGMENT_BIT, "render_raster.frag.glsl", &options, "alpha");
+
+  if(m_useOit)
+  {
+    shaderc::CompileOptions optionsOit = optionsNoAlpha;
+    optionsOit.AddMacroDefinition("OIT_PASS", "1");
+    res.compileShader(m_shaders.graphicsMeshBlended, VK_SHADER_STAGE_MESH_BIT_NV, meshShaderFile, &optionsOit, "oit");
+    res.compileShader(m_shaders.graphicsFragmentBlended, VK_SHADER_STAGE_FRAGMENT_BIT, "render_raster.frag.glsl", &optionsOit, "oit");
+  }
 
   res.compileShader(m_shaders.computeTraversalPresort, VK_SHADER_STAGE_COMPUTE_BIT, "traversal_presort.comp.glsl", &options);
   res.compileShader(m_shaders.computeTraversalInit, VK_SHADER_STAGE_COMPUTE_BIT,
@@ -218,6 +233,10 @@ bool RendererRasterClustersLod::init(Resources& res, RenderScene& rscene, const 
     m_config.useVulkanMemoryModel = false;
   }
 
+  // OIT needs the hardware-raster shaded pipeline; compute raster and DLSS-SR
+  // (which upscales before tonemap) keep the plain opaque path.
+  m_useOit = m_config.useShading && rscene.scene->m_hasAlphaBlend && !m_config.useComputeRaster && !m_config.useDlss;
+
   if(!initShaders(res, rscene))
   {
     return initFailed("shaders failed to compile");
@@ -259,6 +278,8 @@ bool RendererRasterClustersLod::init(Resources& res, RenderScene& rscene, const 
     m_sceneBuildShaderio.indirectDrawClustersAlphaNV.first     = 0;
     m_sceneBuildShaderio.indirectDispatchClustersAlphaSW.gridY = 1;
     m_sceneBuildShaderio.indirectDispatchClustersAlphaSW.gridZ = 1;
+    m_sceneBuildShaderio.indirectDrawClustersBlendedEXT.gridZ  = 1;
+    m_sceneBuildShaderio.indirectDrawClustersBlendedNV.first   = 0;
 
     BufferRanges mem = {};
     m_sceneBuildShaderio.renderClusterInfos =
@@ -266,6 +287,11 @@ bool RendererRasterClustersLod::init(Resources& res, RenderScene& rscene, const 
     if(rscene.scene->m_hasAlphaMask)
     {
       m_sceneBuildShaderio.renderClusterInfosAlpha =
+          mem.append(sizeof(shaderio::ClusterInfo) * m_sceneBuildShaderio.maxRenderClusters, 8);
+    }
+    if(m_useOit)
+    {
+      m_sceneBuildShaderio.renderClusterInfosBlended =
           mem.append(sizeof(shaderio::ClusterInfo) * m_sceneBuildShaderio.maxRenderClusters, 8);
     }
 
@@ -332,6 +358,10 @@ bool RendererRasterClustersLod::init(Resources& res, RenderScene& rscene, const 
     if(rscene.scene->m_hasAlphaMask)
     {
       m_sceneBuildShaderio.renderClusterInfosAlpha += m_sceneDataBuffer.address;
+    }
+    if(m_useOit)
+    {
+      m_sceneBuildShaderio.renderClusterInfosBlended += m_sceneDataBuffer.address;
     }
 
     m_sceneBuildShaderio.instanceSortKeys += m_sceneDataBuffer.address;
@@ -495,6 +525,47 @@ bool RendererRasterClustersLod::init(Resources& res, RenderScene& rscene, const 
       graphicsGen.addShader(VK_SHADER_STAGE_FRAGMENT_BIT, "main", nvvkglsl::GlslCompiler::getSpirvData(m_shaders.graphicsAtomicMerge));
       graphicsGen.createGraphicsPipeline(res.m_device, nullptr, state, &m_pipelines.graphicsAtomicMerge);
       res.dumpPipelineInternals(m_pipelines.graphicsAtomicMerge, m_shaders.graphicsAtomicMerge);
+    }
+
+    if(m_useOit)
+    {
+      // OIT pass: attachment 0 accumulates color * alpha * weight (ONE, ONE),
+      // attachment 1 multiplies revealage by (1 - src alpha) (ZERO, ONE_MINUS_SRC_ALPHA).
+      nvvk::GraphicsPipelineState oitState = res.m_basicGraphicsState;
+      oitState.rasterizationState.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+      if(m_config.forceTwoSided)
+      {
+        oitState.rasterizationState.cullMode = VK_CULL_MODE_NONE;
+      }
+      oitState.depthStencilState.depthWriteEnable = VK_FALSE;
+      const VkColorComponentFlags writeMask =
+          VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+      oitState.colorWriteMasks.assign(2, writeMask);
+      oitState.colorBlendEnables.assign(2, VK_TRUE);
+      oitState.colorBlendEquations.resize(2);
+      oitState.colorBlendEquations[0] = {
+          .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
+          .dstColorBlendFactor = VK_BLEND_FACTOR_ONE,
+          .colorBlendOp        = VK_BLEND_OP_ADD,
+          .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+          .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+          .alphaBlendOp        = VK_BLEND_OP_ADD,
+      };
+      oitState.colorBlendEquations[1] = {
+          .srcColorBlendFactor = VK_BLEND_FACTOR_ZERO,
+          .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+          .colorBlendOp        = VK_BLEND_OP_ADD,
+          .srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+          .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+          .alphaBlendOp        = VK_BLEND_OP_ADD,
+      };
+      graphicsGen.clearShaders();
+      graphicsGen.addShader(VK_SHADER_STAGE_MESH_BIT_NV, "main", nvvkglsl::GlslCompiler::getSpirvData(m_shaders.graphicsMeshBlended));
+      graphicsGen.addShader(VK_SHADER_STAGE_FRAGMENT_BIT, "main",
+                            nvvkglsl::GlslCompiler::getSpirvData(m_shaders.graphicsFragmentBlended));
+      graphicsGen.colorFormats = {res.m_frameBuffer.colorFormat, res.m_frameBuffer.colorFormat};
+      graphicsGen.createGraphicsPipeline(res.m_device, nullptr, oitState, &m_pipelines.graphicsMeshBlended);
+      res.dumpPipelineInternals(m_pipelines.graphicsMeshBlended, m_shaders.graphicsMeshBlended);
     }
   }
 
@@ -877,6 +948,22 @@ void RendererRasterClustersLod::render(VkCommandBuffer cmd, Resources& res, Rend
         }
       }
 
+      vkCmdEndRendering(cmd);
+    }
+
+    if(pass == lastPass && m_pipelines.graphicsMeshBlended)
+    {
+      // Transparent geometry: weighted blended OIT into accumulation/revealage,
+      // depth tested against the opaque pass, composited by the tonemap pass.
+      auto timerSection = profiler.cmdFrameSection(cmd, "OIT");
+      res.cmdBeginOitRendering(cmd);
+      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1, m_dsetPack.getSetPtr(), 0, nullptr);
+      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 1, 1,
+                              rscene.sceneTextures.getDsetPack().getSetPtr(), 0, nullptr);
+      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelines.graphicsMeshBlended);
+      cmdDrawMeshTasksIndirect(cmd, m_config.useEXTmeshShader, m_sceneBuildBuffer.buffer,
+                               offsetof(shaderio::SceneBuilding, indirectDrawClustersBlendedEXT),
+                               offsetof(shaderio::SceneBuilding, indirectDrawClustersBlendedNV));
       vkCmdEndRendering(cmd);
     }
 

@@ -160,7 +160,10 @@ INBARY[];
 ///////////////////////////////////////////////////
 
 layout(location = 0, index = 0) out vec4 out_Color;
-#if USE_DLSS && ALLOW_SHADING && !USE_SW_RASTER
+#if OIT_PASS
+// weighted blended OIT: attachment 1 is the revealage target (blend ZERO, ONE_MINUS_SRC_ALPHA)
+layout(location = 1, index = 0) out vec4 out_Reveal;
+#elif USE_DLSS && ALLOW_SHADING && !USE_SW_RASTER
 layout(location = 1, index = 0) out vec2 out_DlssMotion;
 #endif
 #if !HAS_ALPHA_TEST
@@ -185,7 +188,9 @@ void main()
   // the list the mesh shader drew from
   uint listIndex  = INPRIM.packed >> PACKED_TRIANGLE_BITS;
   uint triangleID = INPRIM.packed & ((1u << PACKED_TRIANGLE_BITS) - 1);
-#if HAS_ALPHA_TEST
+#if OIT_PASS
+  ClusterInfo cinfo = build.renderClusterInfosBlended.d[listIndex];
+#elif HAS_ALPHA_TEST
   ClusterInfo cinfo = build.renderClusterInfosAlpha.d[listIndex];
 #else
   ClusterInfo cinfo = build.renderClusterInfos.d[listIndex];
@@ -349,7 +354,18 @@ void main()
   }
 #endif
 
-#if USE_DLSS && ALLOW_SHADING && !USE_SW_RASTER
+#if OIT_PASS
+  // Weighted blended OIT (McGuire & Bavoil): premultiplied color and weight
+  // go to the accumulation target, alpha to the revealage target.
+  {
+    float oitAlpha = clamp(unpackUnorm4x8(materials[materialID].packedAlbedo).w, 0.0, 1.0);
+    vec3  eyeToPos = IN.wPos - view.viewMatrixI[3].xyz;
+    float z        = max(length(eyeToPos), 1e-3);
+    float weight   = oitAlpha * clamp(0.03 / (1e-5 + pow(z / 200.0, 4.0)), 1e-2, 3e3);
+    out_Color      = vec4(out_Color.rgb * oitAlpha * weight, oitAlpha * weight);
+    out_Reveal     = vec4(oitAlpha, oitAlpha, oitAlpha, oitAlpha);
+  }
+#elif USE_DLSS && ALLOW_SHADING && !USE_SW_RASTER
   out_DlssMotion = calculateMotionVector(IN.wPos, view.viewProjMatrixPrev, view.viewProjMatrix, view.viewportf);
 #endif
 

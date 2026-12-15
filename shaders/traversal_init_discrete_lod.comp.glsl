@@ -250,10 +250,14 @@ void main()
       // is always resident, insert it directly.
       // A geometry with a single lod level has no other level to use.
       bool useAlpha = false;
+      bool useBlended = false;
       bool useSW = false;
 
     #if HAS_ALPHA_TEST
       useAlpha = (uint(instance.lowDetailClusterStateBits) & CLUSTER_STATE_ALPHAMASKED) != 0;
+    #endif
+    #if HAS_ALPHA_BLEND
+      useBlended = (uint(instance.lowDetailClusterStateBits) & CLUSTER_STATE_ALPHABLENDED) != 0;
     #endif
 
     #if USE_SW_RASTER
@@ -268,7 +272,7 @@ void main()
       }
     #endif
 
-      rasterBinning(geometry.lowDetailClusterID, instanceID, useAlpha, useSW, true);
+      rasterBinning(geometry.lowDetailClusterID, instanceID, useAlpha, useBlended, useSW, true);
 
       visibilityState |= INSTANCE_USES_LOWDETAIL_BIT;
       traverseRootNode = false;

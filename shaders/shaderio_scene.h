@@ -33,6 +33,10 @@ enum ClusterStateBits
   CLUSTER_STATE_TWOSIDED = 4,
   // cluster has some triangles with and some without two-sidedness
   CLUSTER_STATE_TWOSIDED_MIXED = 8,
+  // cluster is alpha blended (drawn by the OIT pass in rasterization)
+  CLUSTER_STATE_ALPHABLENDED = 16,
+  // cluster has some triangles with and some without alpha blending
+  CLUSTER_STATE_ALPHABLENDED_MIXED = 32,
 };
 
 #else
@@ -41,6 +45,20 @@ enum ClusterStateBits
 #define CLUSTER_STATE_ALPHAMASKED_MIXED 2
 #define CLUSTER_STATE_TWOSIDED 4
 #define CLUSTER_STATE_TWOSIDED_MIXED 8
+#define CLUSTER_STATE_ALPHABLENDED 16
+#define CLUSTER_STATE_ALPHABLENDED_MIXED 32
+
+#ifndef HAS_ALPHA_BLEND
+#define HAS_ALPHA_BLEND 0
+#endif
+
+#ifndef HAS_ALPHA_TEST
+#define HAS_ALPHA_TEST 0
+#endif
+
+#ifndef OIT_PASS
+#define OIT_PASS 0
+#endif
 
 #define CLUSTER_ATTRIBUTE_VERTEX_NORMAL 1
 #define CLUSTER_ATTRIBUTE_VERTEX_TANGENT 2
@@ -94,6 +112,11 @@ enum ClusterStateBits
 #define SHADERIO_OPAQUE_STATUS_OPAQUE 1
 #define SHADERIO_OPAQUE_STATUS_ALPHAMASKED 2
 #define SHADERIO_OPAQUE_STATUS_MIXED 3
+
+// RenderInstance::alphaBlendedStatus
+#define SHADERIO_ALPHABLEND_STATUS_NONE 0
+#define SHADERIO_ALPHABLEND_STATUS_ALL 1
+#define SHADERIO_ALPHABLEND_STATUS_MIXED 2
 
 #define SHADERIO_ORIGINAL_MESH_GROUP 0xffffffffu
 #define SHADERIO_MAX_LOD_LEVELS 32
@@ -481,9 +504,11 @@ struct RenderInstance
 
   // Copied from scene `GeometryBase::lowDetailClusterStateBits` (lowest-detail cluster state).
   uint8_t lowDetailClusterStateBits;
+  // SHADERIO_ALPHABLEND_STATUS_*, whether the instance's material set is alpha blended.
+  uint8_t alphaBlendedStatus;
 
   // stride must stay a multiple of 16 for vectorized loads
-  uint8_t  _pad8[3];
+  uint8_t  _pad8[2];
   uint32_t _pad32[2];
 };
 BUFFER_REF_DECLARE_ARRAY(RenderInstances_in, RenderInstance, readonly, 16);

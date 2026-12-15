@@ -175,6 +175,8 @@ void main()
   uint workGroupID = getWorkGroupIndexLinearized(gl_WorkGroupID);
 #if USE_HYBRIDPATH
   uint numRenderedClusters = build.numHybridClusters;
+#elif OIT_PASS
+  uint numRenderedClusters = build.numRenderedClustersBlended;
 #elif HAS_ALPHA_TEST
   uint numRenderedClusters = build.numRenderedClustersAlpha;
 #else
@@ -186,6 +188,8 @@ void main()
 #if USE_HYBRIDPATH
   // one list, opaque and alpha tested
   ClusterInfo cinfo = build.hybridClusterInfos.d[loadID];
+#elif OIT_PASS
+  ClusterInfo cinfo = build.renderClusterInfosBlended.d[loadID];
 #elif HAS_ALPHA_TEST
   ClusterInfo cinfo = build.renderClusterInfosAlpha.d[loadID];
 #else

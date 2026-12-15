@@ -111,6 +111,9 @@
 #define BINDINGS_TONEMAP_HBAO_UBO 4
 #define BINDINGS_TONEMAP_HBAO_DEPTH 5
 #define BINDINGS_TONEMAP_HBAO_RESULT 6
+// weighted blended OIT accumulation / revealage (GENERAL layout, rgba16f)
+#define BINDINGS_TONEMAP_OIT_ACCUM 7
+#define BINDINGS_TONEMAP_OIT_REVEAL 8
 
 // dedicated descriptor set of the sky bake
 #define BINDINGS_SKYBAKE_ENV 0
@@ -618,6 +621,9 @@ struct FrameConstants
 
   // haze along the primary ray, per world unit, 0 disables
   float fogDensity;
+
+  // rasterization: the tonemap pass composites the OIT accumulation/revealage images
+  uint oitActive;
 
   EnvHdri envHdri;
 

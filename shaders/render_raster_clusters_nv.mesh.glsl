@@ -178,6 +178,8 @@ void main()
 #if USE_HYBRIDPATH
   // one list, opaque and alpha tested
   ClusterInfo cinfo = build.hybridClusterInfos.d[workGroupID];
+#elif OIT_PASS
+  ClusterInfo cinfo = build.renderClusterInfosBlended.d[workGroupID];
 #elif HAS_ALPHA_TEST
   ClusterInfo cinfo = build.renderClusterInfosAlpha.d[workGroupID];
 #else

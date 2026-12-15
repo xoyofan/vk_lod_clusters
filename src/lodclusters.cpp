@@ -2360,6 +2360,10 @@ void LodClusters::onRender(VkCommandBuffer cmd)
     frameConstants.visualize    = m_frameConfig.visualize;
     frameConstants.frame        = m_frames;
     frameConstants.timeSec      = float(time);
+    frameConstants.oitActive    = (m_tweak.renderer == RENDERER_RASTER_CLUSTERS_LOD && m_rendererConfig.useShading
+                                && !m_rendererConfig.useDlss && m_scene && m_scene->m_hasAlphaBlend) ?
+                                      1u :
+                                      0u;
 
     // Latch last frame's picking result into the UBO so debug passes
     // (e.g. instance / cluster bbox highlight) don't have to race the

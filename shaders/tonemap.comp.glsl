@@ -61,6 +61,9 @@ layout(scalar, binding = BINDINGS_READBACK_SSBO, set = 0) buffer readbackBuffer
 
 layout(binding = BINDINGS_TONEMAP_IN, set = 0, rgba16f) uniform readonly image2D imgIn;
 layout(binding = BINDINGS_TONEMAP_OUT, set = 0, rgba8) uniform writeonly image2D imgOut;
+// weighted blended OIT targets, composited over the opaque color when view.oitActive != 0
+layout(binding = BINDINGS_TONEMAP_OIT_ACCUM, set = 0, rgba16f) uniform readonly image2D imgOitAccum;
+layout(binding = BINDINGS_TONEMAP_OIT_REVEAL, set = 0, rgba16f) uniform readonly image2D imgOitReveal;
 
 void main()
 {
@@ -74,6 +77,15 @@ void main()
 #if TONEMAP_HBAO
   color *= hbaoVisibility(pixel);
 #endif
+
+  if(view.oitActive != 0)
+  {
+    // accum.rgb / accum.a is the average transparent color, 1 - reveal is its coverage.
+    vec4  accum = imageLoad(imgOitAccum, pixel);
+    float reveal = clamp(imageLoad(imgOitReveal, pixel).r, 0.0, 1.0);
+    vec3  transparent = accum.rgb / max(accum.a, 1e-4);
+    color = color * reveal + transparent * (1.0 - reveal);
+  }
 
   if(view.tonemapMode == TONEMAP_MODE_BYPASS)
   {

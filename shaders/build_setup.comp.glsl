@@ -146,6 +146,7 @@ void setupSecondPass()
   buildRW.renderClusterCounterSW = 0;
   buildRW.renderClusterCounterAlpha = 0;
   buildRW.renderClusterCounterAlphaSW = 0;
+  buildRW.renderClusterCounterBlended = 0;
 
 #if USE_TWO_PASS_REJECT_LISTS
   // The second pass does not traverse from the roots again, it continues from what
@@ -365,12 +366,18 @@ void main()
     uint renderClusterCounterSW      = buildRW.renderClusterCounterSW;
     uint renderClusterCounterAlpha   = buildRW.renderClusterCounterAlpha;
     uint renderClusterCounterAlphaSW = buildRW.renderClusterCounterAlphaSW;
+#if HAS_ALPHA_BLEND
+    uint renderClusterCounterBlended = buildRW.renderClusterCounterBlended;
+#endif
     
     // set drawindirect for actual rendered clusters
     uint numRenderedClusters        = min(renderClusterCounter,   build.maxRenderClusters);
     uint numRenderedClustersSW      = min(renderClusterCounterSW, build.maxRenderClusters);
     uint numRenderedClustersAlpha   = min(renderClusterCounterAlpha,   build.maxRenderClusters);
     uint numRenderedClustersAlphaSW = min(renderClusterCounterAlphaSW, build.maxRenderClusters);
+#if HAS_ALPHA_BLEND
+    uint numRenderedClustersBlended = min(renderClusterCounterBlended, build.maxRenderClusters);
+#endif
     
   #if USE_EXT_MESH_SHADER
     uvec3 grid = fit16bitLaunchGrid(numRenderedClusters);
@@ -382,6 +389,12 @@ void main()
     buildRW.indirectDrawClustersAlphaEXT.gridX = grid.x;
     buildRW.indirectDrawClustersAlphaEXT.gridY = grid.y;
     buildRW.indirectDrawClustersAlphaEXT.gridZ = grid.z;
+#if HAS_ALPHA_BLEND
+    grid = fit16bitLaunchGrid(numRenderedClustersBlended);
+    buildRW.indirectDrawClustersBlendedEXT.gridX = grid.x;
+    buildRW.indirectDrawClustersBlendedEXT.gridY = grid.y;
+    buildRW.indirectDrawClustersBlendedEXT.gridZ = grid.z;
+#endif
     
     grid = fit16bitLaunchGrid((numRenderedClusters + MESHSHADER_BBOX_COUNT - 1) / MESHSHADER_BBOX_COUNT);
     buildRW.indirectDrawClusterBoxesEXT.gridX = grid.x;
@@ -398,6 +411,10 @@ void main()
 
     buildRW.indirectDrawClustersAlphaNV.count = numRenderedClustersAlpha;
     buildRW.indirectDrawClustersAlphaNV.first = 0;
+#if HAS_ALPHA_BLEND
+    buildRW.indirectDrawClustersBlendedNV.count = numRenderedClustersBlended;
+    buildRW.indirectDrawClustersBlendedNV.first = 0;
+#endif
     
     buildRW.indirectDrawClusterBoxesNV.count = (numRenderedClusters + MESHSHADER_BBOX_COUNT - 1) / MESHSHADER_BBOX_COUNT;
     buildRW.indirectDrawClusterBoxesNV.first = 0;
@@ -407,6 +424,9 @@ void main()
   #endif
     buildRW.numRenderedClusters      = numRenderedClusters;
     buildRW.numRenderedClustersAlpha = numRenderedClustersAlpha;
+#if HAS_ALPHA_BLEND
+    buildRW.numRenderedClustersBlended = numRenderedClustersBlended;
+#endif
     
   #if USE_16BIT_DISPATCH
     // own scope, USE_EXT_MESH_SHADER declares a `grid` in this one as well

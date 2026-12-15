@@ -259,6 +259,7 @@ struct SceneBuilding
   uint renderClusterCounterSW;
   uint renderClusterCounterAlpha;
   uint renderClusterCounterAlphaSW;
+  uint renderClusterCounterBlended;
 
   uint traversalNodeReadCounter;
   uint traversalNodeWriteCounter;
@@ -316,6 +317,8 @@ struct SceneBuilding
 
   // only for rasterization so we have two lists
   BUFFER_REF(ClusterInfos_inout) renderClusterInfosAlpha;
+  // alpha-blended clusters rendered by the OIT pass (rasterization, shaded)
+  BUFFER_REF(ClusterInfos_inout) renderClusterInfosBlended;
 
   // the per-instance kernels dispatch over the active partitions' instances.
   // All three use a workgroup of 64, so one command serves them.
@@ -332,16 +335,19 @@ struct SceneBuilding
   // hw rasterization via nv
   DrawMeshTasksIndirectCommandNV indirectDrawClustersNV;
   DrawMeshTasksIndirectCommandNV indirectDrawClustersAlphaNV;
+  DrawMeshTasksIndirectCommandNV indirectDrawClustersBlendedNV;
   DrawMeshTasksIndirectCommandNV indirectDrawClusterBoxesNV;
   DrawMeshTasksIndirectCommandNV indirectDrawClusterBoxesAlphaNV;
 
   // hw rasterization via ext
   DrawMeshTasksIndirectCommandEXT indirectDrawClustersEXT;
   DrawMeshTasksIndirectCommandEXT indirectDrawClustersAlphaEXT;
+  DrawMeshTasksIndirectCommandEXT indirectDrawClustersBlendedEXT;
   DrawMeshTasksIndirectCommandEXT indirectDrawClusterBoxesEXT;
   DrawMeshTasksIndirectCommandEXT indirectDrawClusterBoxesAlphaEXT;
   uint                            numRenderedClusters;
   uint                            numRenderedClustersAlpha;
+  uint                            numRenderedClustersBlended;
 
   // sw rasterization
   DispatchIndirectCommand indirectDispatchClustersSW;

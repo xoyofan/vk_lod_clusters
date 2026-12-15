@@ -273,7 +273,9 @@ struct SceneLoaderConfig
 
   // discard instances whose materials have these properties
   bool skipAlphaMasked  = false;
-  bool skipAlphaBlended = true;
+  // Alpha-blended materials are drawn by the rasterization OIT pass when the
+  // renderer supports it; skipping them is opt-in.
+  bool skipAlphaBlended = false;
 
   bool enableTexturedMaterials = false;
   // skip normal map textures when textured materials are enabled
@@ -811,9 +813,10 @@ public:
 
   struct Material
   {
-    bool  twoSided    = false;
-    bool  alphaMasked = false;
-    float alphaCutOff = 0.5f;
+    bool  twoSided     = false;
+    bool  alphaMasked  = false;
+    bool  alphaBlended = false;
+    float alphaCutOff  = 0.5f;
 
     glm::vec4 color{0, 0, 0, 1};
     glm::vec4 emissive{0, 0, 0, 1};
@@ -906,6 +909,7 @@ public:
   bool m_isBig                = false;
   bool m_hasTwoSided          = false;
   bool m_hasAlphaMask         = false;
+  bool m_hasAlphaBlend        = false;
   bool m_hasTexturedMaterials = false;
 
   // maxima across lod levels
@@ -1033,7 +1037,7 @@ private:
     struct Header
     {
       uint64_t magic               = 0x006f65676e73766eULL;  // nvsngeo
-      uint32_t geoVersion          = 16;
+      uint32_t geoVersion          = 17;
       uint32_t geoStructSize       = uint32_t(sizeof(GeometryView));
       uint32_t configVersion       = SceneConfig::version;
       uint32_t configStructSize    = uint32_t(sizeof(SceneConfig));
@@ -1062,6 +1066,7 @@ private:
       // 14 compressed groups palette encode their per-triangle material bytes
       // 15 GeometryBase.kdop, oriented 26-DOP per geometry
       // 16 group overlap tables for streaming (GroupOverlapInfo + flat entries, both directions)
+      // 17 alpha-blended material state bits (CLUSTER_STATE_ALPHABLENDED[_MIXED])
     };
 
     Header header;
