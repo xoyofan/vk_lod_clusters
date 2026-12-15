@@ -131,9 +131,8 @@ void setupHybridDraw()
 void setupSecondPass()
 {
 #if USE_TWO_PASS_REJECT_LISTS
-  // `rejectClusterMasks` is indexed by the first pass' group slot, grab the count
-  // before the counter is reset below
-  uint pass0Groups = min(buildRW.traversalGroupWriteCounter, build.maxTraversalInfos);
+  // second pass only visits the groups that recorded rejected clusters
+  uint rejectClusterGroups = min(buildRW.rejectClusterGroupCounter, build.maxTraversalInfos);
 #endif
 
   // setup second pass
@@ -158,7 +157,7 @@ void setupSecondPass()
   uint rejectGroups    = min(buildRW.rejectGroupCounter, build.maxTraversalInfos);
   uint rejectInstances = min(buildRW.rejectInstanceCounter, build.numRenderInstances);
 
-  buildRW.pass0GroupCount = pass0Groups;
+  buildRW.pass0GroupCount = rejectClusterGroups;
 
   buildRW.traversalNodeInfos  = build.rejectNodeInfos;
   buildRW.traversalGroupInfos = build.rejectGroupInfos;
@@ -167,7 +166,7 @@ void setupSecondPass()
   buildRW.traversalGroupWriteCounter = rejectGroups;
 
   uint instancesGridCount = (rejectInstances + TRAVERSAL_INIT_WORKGROUP - 1) / TRAVERSAL_INIT_WORKGROUP;
-  uint clustersGridCount  = (pass0Groups + TRAVERSAL_REJECT_CLUSTERS_WORKGROUP - 1) / TRAVERSAL_REJECT_CLUSTERS_WORKGROUP;
+  uint clustersGridCount  = (rejectClusterGroups + TRAVERSAL_REJECT_CLUSTERS_WORKGROUP - 1) / TRAVERSAL_REJECT_CLUSTERS_WORKGROUP;
 
 #if USE_16BIT_DISPATCH
   uvec3 instancesGrid = fit16bitLaunchGrid(instancesGridCount);

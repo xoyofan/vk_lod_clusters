@@ -200,7 +200,9 @@ struct SceneBuilding
   uint rejectInstanceCounter;
   uint rejectNodeCounter;
   uint rejectGroupCounter;
-  // number of groups that pass 0 traversed, `rejectClusterMasks` is indexed by the same slot
+  // number of groups with rejected clusters, they are listed in `rejectClusterGroups`
+  uint rejectClusterGroupCounter;
+  // compacted list length for `indirectDispatchRejectClusters`
   uint pass0GroupCount;
 
   uint numGeometries;
@@ -306,8 +308,12 @@ struct SceneBuilding
   // group leaves that failed the first pass, array size is [maxTraversalInfos]
   BUFFER_REF(uint64s_coh_volatile) rejectGroupInfos;
   // per cluster reject bits for each group the first pass traversed,
+  // indexed by the group's slot in the first pass queue,
   // array size is [maxTraversalInfos * REJECT_CLUSTER_MASK_WORDS]
   BUFFER_REF(uint32s_inout) rejectClusterMasks;
+  // compact list of the first pass group slots that have rejected clusters,
+  // array size is [maxTraversalInfos]
+  BUFFER_REF(uint32s_inout) rejectClusterGroups;
   // stays on the first pass array while `traversalGroupInfos` is swapped away
   BUFFER_REF(uint64s_inout) pass0GroupInfos;
 

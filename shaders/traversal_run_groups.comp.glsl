@@ -5,21 +5,21 @@
  */
 
 /*
-  
+
   Shader Description
   ==================
-  
+
   This compute shader implements the traversal of cluster groups
   in the scene. Cluster groups iterate over their children
   and test the traversal metric of their generating groups
   in the opposite direction. Depending on the result
   it will then enqueue the clusters for rendering.
-  
+
   `traversal_run.comp.glsl` is run before and outputs
     - `build.traversalGroupInfos` all traversed cluster groups that fulfill the metric.
     - `build.traversalGroupWriteCounter` number of the groups (may exceed recorded maximum).
     - `build.indirectDispatchGroups.gridX` the dimensions of this kernel's dispatch based on above
-  
+
   The cluster groups fill the list of to be rendered
   clusters.
     - `build.renderClusterInfos` stores all clusters that are to be rendered as linear array
@@ -130,9 +130,9 @@ void main()
   uint threadReadIndex = getGlobalInvocationIndex(gl_GlobalInvocationID) + build.traversalGroupStart;
   if (threadReadIndex >= build.traversalGroupEnd) return;
 #endif
-  
+
   // load group and test its clusters
-  
+
   // pull required inputs
   TraversalInfo traversalInfo = unpackTraversalInfo(build.traversalGroupInfos.d[threadReadIndex]);
   uint instanceID             = traversalInfo.instanceID;
@@ -148,7 +148,6 @@ void main()
   Geometry geometry = geometries[geometryID];
 
   // retrieve traversal & culling related information from the child node or cluster
-  TraversalMetric traversalMetric;
 #if USE_CULLING && TARGETS_RASTERIZATION
   BBox bbox;
 #endif
@@ -218,13 +217,7 @@ void main()
     }
 
     // cannot happen in the first pass, traversal_run checks residency before
-    // enqueuing, but leaving a stale mask behind would make the reject kernel
-    // dereference a group that is not resident
-    if (build.cullPass == 0) {
-      [[unroll]] for (uint w = 0; w < REJECT_CLUSTER_MASK_WORDS; w++) {
-        build.rejectClusterMasks.d[threadReadIndex * REJECT_CLUSTER_MASK_WORDS + w] = 0;
-      }
-    }
+    // enqueuing. Such a group records no rejects and is not in `rejectClusterGroups`.
     return;
   }
 #endif
@@ -255,9 +248,13 @@ void main()
   vec3 rejectHi = vec3(-FLT_MAX);
 #endif
 
+  // Clusters of a group mostly share their generating group, cache its lod decision.
+  const uint kInvalidCachedGroup = 0x80000000u;
+  uint cachedLodGroup            = kInvalidCachedGroup;
+  bool cachedLodAccept           = false;
+
   for (uint clusterIndex = 0; clusterIndex < groupClusterCount; clusterIndex++)
   {
-    bool forceCluster = false;
     bool isValid = true;
     uint32_t clusterGeneratingGroup = SHADERIO_ORIGINAL_MESH_GROUP;
 
@@ -265,9 +262,9 @@ void main()
     #if USE_CULLING && TARGETS_RASTERIZATION
       bbox        = Group_getClusterBBox(groupRef, clusterIndex);
     #endif
-      
+
       // The continuous lod algorithm optimizes to get the lowest detail we can get away with.
-      
+
       // We render a cluster if its own group was traversed because it had an error
       // greater than the threshold (it is "coarse enough"). This is fulfilled when reach
       // the code here.
@@ -287,8 +284,21 @@ void main()
       // as encoded by `SHADERIO_ORIGINAL_MESH_GROUP`.
       // In streaming, it may also occur that the generating group isn't loaded, that also
       // means this cluster is the highest detail available.
-      
+
       clusterGeneratingGroup = forceTraverse ? SHADERIO_ORIGINAL_MESH_GROUP : Group_getGeneratingGroup(groupRef, clusterIndex);
+      // prepare to append this cluster for rendering, if metric evaluates properly
+
+      // TraversalInfo aliases with ClusterInfo, packeNode == clusterID
+      traversalInfo.packedNode = group.clusterResidentID + clusterIndex;
+    }
+
+    bool lodAccept;
+    if (clusterGeneratingGroup != cachedLodGroup)
+    {
+      cachedLodGroup = clusterGeneratingGroup;
+
+      bool forceCluster = false;
+      TraversalMetric traversalMetric;
     #if USE_STREAMING
       if (clusterGeneratingGroup != SHADERIO_ORIGINAL_MESH_GROUP
           && geometry.streamingGroupAddresses.d[clusterGeneratingGroup] < STREAMING_INVALID_ADDRESS_START)
@@ -305,17 +315,49 @@ void main()
     #endif
       else {
         // the generating group doesn't exist, draw this group
-        
+
         // this should always evaluate true
         traversalMetric = group.traversalMetric;
         forceCluster    = true;
       }
-      // prepare to append this cluster for rendering, if metric evaluates properly
-      
-      // TraversalInfo aliases with ClusterInfo, packeNode == clusterID
-      traversalInfo.packedNode = group.clusterResidentID + clusterIndex;
-    }
 
+      float clusterErrorScale = errorScale;
+    #if USE_CULLED_GROUP_LOD
+      if (!forceCluster && testOcclusion)
+      {
+        if (clusterGeneratingGroup != lastGeneratingGroup)
+        {
+          lastGeneratingGroup         = clusterGeneratingGroup;
+          lastGeneratingGroupOccluded = groupOccluded || queryMetricOccluded(worldMatrix, traversalMetric);
+        #if DEBUG_CULLED_GROUP_LOD
+          if (groupOccluded && !queryMetricOccluded(worldMatrix, traversalMetric))
+          {
+            atomicAdd(readback.debugA[6], 1);
+          }
+        #endif
+        }
+        if (lastGeneratingGroupOccluded) clusterErrorScale = occludedErrorScale;
+      }
+    #endif
+      bool traverse      = testForTraversal(traversalMatrix, uniformScale, traversalMetric, clusterErrorScale);
+    #if USE_HIT_STREAMING_LOD
+      if (traverse && !forceCluster && hitDemandLod)
+      {
+        // lod clamp: mirrors the group-node clamp in traversal_run.comp.glsl —
+        // the finer generating group only suppresses this cluster if it would
+        // actually have been opened there
+        traverse = streamingDemandsFiner(clusterGeneratingGroup, geometry.groupOverlapInfos,
+                                         geometry.groupDemand, traversalMetric.maxQuadricError)
+                   || testForHitCameraFloor(traversalMatrix, uniformScale, traversalMetric, clusterErrorScale);
+      }
+    #endif
+      cachedLodAccept = !traverse || forceCluster;                  // clusters use negated test or are forced
+      lodAccept       = cachedLodAccept;
+    }
+    else
+    {
+      lodAccept = cachedLodAccept;
+    }
 
     bool useAlpha = false;
     bool useBlended = false;
@@ -335,37 +377,6 @@ void main()
   #else
     const bool isVisible = true;
   #endif
-    float clusterErrorScale = errorScale;
-#if USE_CULLED_GROUP_LOD
-    if (!forceCluster && testOcclusion)
-    {
-      if (clusterGeneratingGroup != lastGeneratingGroup)
-      {
-        lastGeneratingGroup         = clusterGeneratingGroup;
-        lastGeneratingGroupOccluded = groupOccluded || queryMetricOccluded(worldMatrix, traversalMetric);
-      #if DEBUG_CULLED_GROUP_LOD
-        if (groupOccluded && !queryMetricOccluded(worldMatrix, traversalMetric))
-        {
-          atomicAdd(readback.debugA[6], 1);
-        }
-      #endif
-      }
-      if (lastGeneratingGroupOccluded) clusterErrorScale = occludedErrorScale;
-    }
-#endif
-    bool traverse      = testForTraversal(traversalMatrix, uniformScale, traversalMetric, clusterErrorScale);
-#if USE_HIT_STREAMING_LOD
-    if (traverse && !forceCluster && hitDemandLod)
-    {
-      // lod clamp: mirrors the group-node clamp in traversal_run.comp.glsl —
-      // the finer generating group only suppresses this cluster if it would
-      // actually have been opened there
-      traverse = streamingDemandsFiner(clusterGeneratingGroup, geometry.groupOverlapInfos,
-                                       geometry.groupDemand, traversalMetric.maxQuadricError)
-                 || testForHitCameraFloor(traversalMatrix, uniformScale, traversalMetric, clusterErrorScale);
-    }
-#endif
-    bool lodAccept     = !traverse || forceCluster;                  // clusters use negated test or are forced
     bool renderClusterAny = isValid && lodAccept;
 
   #if TARGETS_RASTERIZATION && USE_TWO_PASS_REJECT_LISTS
@@ -381,7 +392,7 @@ void main()
 
     // nodes will enqueue their children again (producer)
     // groups will write out the clusters for rendering
-    
+
     // we use subgroup intrinsics to avoid doing per-thread
     // atomics to get the storage offsets
 
@@ -465,11 +476,22 @@ void main()
     if (anyReject && !intersectFrustumOnly(build.cullViewProjMatrix, rejectLo, rejectHi, worldMatrix))
     {
       [[unroll]] for (uint w = 0; w < REJECT_CLUSTER_MASK_WORDS; w++) { rejectMask[w] = 0; }
+      anyReject = false;
     }
 
-    // indexed by the group's slot in the first pass' `traversalGroupInfos`
-    [[unroll]] for (uint w = 0; w < REJECT_CLUSTER_MASK_WORDS; w++) {
-      build.rejectClusterMasks.d[threadReadIndex * REJECT_CLUSTER_MASK_WORDS + w] = rejectMask[w];
+    // only groups with rejected clusters need a mask for the second pass, store
+    // their slots as a compact list so the reject kernel does not scan empty groups
+    if (anyReject)
+    {
+      uint listIndex = atomicAdd(buildRW.rejectClusterGroupCounter, 1);
+      if (listIndex < build.maxTraversalInfos)
+      {
+        build.rejectClusterGroups.d[listIndex] = threadReadIndex;
+        // masks stay indexed by the group's slot in the first pass' `traversalGroupInfos`
+        [[unroll]] for (uint w = 0; w < REJECT_CLUSTER_MASK_WORDS; w++) {
+          build.rejectClusterMasks.d[threadReadIndex * REJECT_CLUSTER_MASK_WORDS + w] = rejectMask[w];
+        }
+      }
     }
   }
 #endif

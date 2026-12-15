@@ -331,6 +331,7 @@ bool RendererRasterClustersLod::init(Resources& res, RenderScene& rscene, const 
       m_sceneBuildShaderio.rejectGroupInfos = mem.append(sizeof(uint64_t) * m_sceneBuildShaderio.maxTraversalInfos, 8);
       m_sceneBuildShaderio.rejectClusterMasks =
           mem.append(sizeof(uint32_t) * m_sceneBuildShaderio.maxTraversalInfos * rejectMaskWords, 4);
+      m_sceneBuildShaderio.rejectClusterGroups = mem.append(sizeof(uint32_t) * m_sceneBuildShaderio.maxTraversalInfos, 4);
     }
 
     res.createBuffer(m_sceneDataBuffer, mem.getSize(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -387,6 +388,7 @@ bool RendererRasterClustersLod::init(Resources& res, RenderScene& rscene, const 
       m_sceneBuildShaderio.rejectInstances += m_sceneDataBuffer.address;
       m_sceneBuildShaderio.rejectGroupInfos += m_sceneDataBuffer.address;
       m_sceneBuildShaderio.rejectClusterMasks += m_sceneDataBuffer.address;
+      m_sceneBuildShaderio.rejectClusterGroups += m_sceneDataBuffer.address;
       // `traversalGroupInfos` is swapped to the reject array for the second pass,
       // the cluster reject masks stay indexed by the first pass' slots
       m_sceneBuildShaderio.pass0GroupInfos = m_sceneBuildShaderio.traversalGroupInfos;
@@ -531,7 +533,7 @@ bool RendererRasterClustersLod::init(Resources& res, RenderScene& rscene, const 
     {
       // OIT pass: attachment 0 accumulates color * alpha * weight (ONE, ONE),
       // attachment 1 multiplies revealage by (1 - src alpha) (ZERO, ONE_MINUS_SRC_ALPHA).
-      nvvk::GraphicsPipelineState oitState = res.m_basicGraphicsState;
+      nvvk::GraphicsPipelineState oitState  = res.m_basicGraphicsState;
       oitState.rasterizationState.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
       if(m_config.forceTwoSided)
       {

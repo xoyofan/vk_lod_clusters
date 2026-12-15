@@ -14,7 +14,8 @@
   The first pass recorded, for every cluster group it traversed, which of its
   clusters the lod metric wanted but that failed the occlusion test
   (`build.rejectClusterMasks`, one bit per cluster, indexed by the group's slot
-  in the first pass' `build.pass0GroupInfos`).
+  in the first pass' `build.pass0GroupInfos`). Only groups with rejected clusters
+  are compacted into `build.rejectClusterGroups`, one thread handles one of them.
 
   The lod decision is identical in both passes, only the visibility answer
   changes. So this kernel does not redo any traversal or metric evaluation, it
@@ -149,19 +150,16 @@ bool queryIsVisible(mat4x3 instanceTransform, BBox bbox, inout bool outRenderClu
 
 void main()
 {
-  uint threadReadIndex = getGlobalInvocationIndex(gl_GlobalInvocationID);
-  if (threadReadIndex >= build.pass0GroupCount) return;
+  uint compactIndex = getGlobalInvocationIndex(gl_GlobalInvocationID);
+  if (compactIndex >= build.pass0GroupCount) return;
+
+  uint threadReadIndex = build.rejectClusterGroups.d[compactIndex];
 
   uint rejectMask[REJECT_CLUSTER_MASK_WORDS];
-  bool anyReject = false;
   [[unroll]] for (uint w = 0; w < REJECT_CLUSTER_MASK_WORDS; w++)
   {
     rejectMask[w] = build.rejectClusterMasks.d[threadReadIndex * REJECT_CLUSTER_MASK_WORDS + w];
-    anyReject     = anyReject || rejectMask[w] != 0;
   }
-
-  // most groups are either fully drawn or fully culled in the first pass
-  if (!anyReject) return;
 
   TraversalInfo traversalInfo = unpackTraversalInfo(build.pass0GroupInfos.d[threadReadIndex]);
   uint instanceID             = traversalInfo.instanceID;

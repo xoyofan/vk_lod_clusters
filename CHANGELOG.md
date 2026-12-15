@@ -1,4 +1,8 @@
 # Changelog for vk_lod_clusters
+* 2026-12-15:
+
+  * Rasterization two-pass culling compacts the groups with rejected clusters into a list, so the reject kernel skips empty groups, and the traversal group kernel reuses its LoD decision for consecutive clusters of the same generating group.
+
 * 2026-11-28:
 
   * `--framecapturedepth 1` writes the depth the HiZ is built from, as raw 32 bit floats, instead of the color of each captured frame. See [docs/camera_paths.md](docs/camera_paths.md#recording-a-video).

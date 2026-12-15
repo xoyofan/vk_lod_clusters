@@ -61,7 +61,7 @@ rejected, and the second pass only repeats the visibility test:
 * instances, as a compact list that the second pass runs `traversal_init` over indirectly
 * inner nodes, which seed the node queue instead of the root nodes
 * cluster groups, which seed the group queue
-* per traversed cluster group a bitmask of its rejected clusters
+* per traversed cluster group a bitmask of its rejected clusters, and a compact list of the groups whose mask is not empty so the reject kernel skips groups with nothing to re-test
 
 A cluster rendered in the first pass has no bit set, so the second pass no longer needs the test against the old HiZ to
 detect that it was drawn already. A single HiZ layer would therefore be enough here. We keep two for simplicity, they
@@ -103,7 +103,8 @@ Key changes in the shaders and device code are:
 * [`traversal_run.comp.glsl`](../shaders/traversal_run.comp.glsl): records rejected inner nodes and group leaves into
   the two seed arrays.
 * [`traversal_run_groups.comp.glsl`](../shaders/traversal_run_groups.comp.glsl): builds the per-cluster reject bitmask
-  of a group, and does the residency check for the group leaves that the second pass seeds directly.
+  of a group, appends non-empty groups to the compact list, and does the residency check for the group leaves that the
+  second pass seeds directly. It also caches the LoD decision per generating group within a group.
 * [`traversal_reject_clusters.comp.glsl`](../shaders/traversal_reject_clusters.comp.glsl): the second pass kernel that
   re-tests the recorded clusters, it does no traversal and no metric evaluation.
 * [`build_setup.comp.glsl`](../shaders/build_setup.comp.glsl): `setupSecondPass` swaps the queues over to the reject
