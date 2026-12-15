@@ -36,10 +36,23 @@
 #include "lodclusters.hpp"
 #include "threadlocal_arena.hpp"
 
+#if USE_DLSS && defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 using namespace lodclusters;
 
 int main(int argc, char** argv)
 {
+#if USE_DLSS && defined(_WIN32)
+  // The NGX OTA updater spawns nvngx_update.exe children that can outlive the app.
+  // The sample ships its DLSS libraries and does not need OTA updates.
+  SetEnvironmentVariableA("__NGX_DISABLE_UPDATER", "1");
+#endif
+
   nvapp::ApplicationCreateInfo appInfo;
   appInfo.name    = TARGET_NAME;
   appInfo.useMenu = true;

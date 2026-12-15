@@ -2,6 +2,7 @@
 * 2026-12-15:
 
   * Rasterization two-pass culling compacts the groups with rejected clusters into a list, so the reject kernel skips empty groups, and the traversal group kernel reuses its LoD decision for consecutive clusters of the same generating group.
+  * Disable the NGX OTA updater before DLSS loads, it spawned `nvngx_update.exe` child processes that could outlive the application.
 
 * 2026-11-28:
 
